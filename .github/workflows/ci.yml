@@ -1,0 +1,84 @@
+# Copyright 2026 Shekhar Maheshwari
+# SPDX-License-Identifier: Apache-2.0
+
+# Tests and package checks on every pull request to main and every push to main.
+# "Tests (Python 3.12)", "Tests (Python 3.13)" and "Package checks" are the required
+# checks in main's branch protection. Live provider tests never run here.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          python-version: ${{ matrix.python }}
+      # Offline: mocked HTTP and signed fixtures. Live tests are excluded by default.
+      - name: Tests
+        run: uv run --with pytest --with pytest-asyncio pytest -q
+
+  package:
+    name: Package checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          python-version: "3.12"
+      - name: Build sdist and wheel
+        run: uv build --out-dir dist
+      - name: Check distribution metadata
+        run: uvx twine check --strict dist/*
+      # A wheel built from the sdist catches files the sdist leaves out.
+      - name: Build a wheel from the sdist
+        run: uv build --wheel --out-dir from-sdist dist/*.tar.gz
+      - name: License files are in both formats, no local files in the sdist
+        run: |
+          python3 - <<'PY'
+          import glob, tarfile, zipfile
+          sdist = tarfile.open(glob.glob("dist/*.tar.gz")[0])
+          names = {n.split("/", 1)[1] for n in sdist.getnames() if "/" in n}
+          assert {"LICENSE", "NOTICE"} <= names, names
+          assert not names & {"uv.lock", ".env"} and not any(n.startswith(".venv") for n in names), names
+          for whl in glob.glob("dist/*.whl") + glob.glob("from-sdist/*.whl"):
+              files = zipfile.ZipFile(whl).namelist()
+              assert any(f.endswith("licenses/LICENSE") for f in files), whl
+              assert any(f.endswith("licenses/NOTICE") for f in files), whl
+          print("license files present; sdist clean")
+          PY
+      - name: Standalone app with only the sdist-built wheel installed
+        run: |
+          uv venv --python 3.12 /tmp/standalone
+          VIRTUAL_ENV=/tmp/standalone uv pip install from-sdist/*.whl
+          mkdir /tmp/sdist && tar -xzf dist/*.tar.gz -C /tmp/sdist --strip-components=1
+          cd /tmp && /tmp/standalone/bin/python -I sdist/examples/standalone_app/app.py | tee out.json
+          grep -q '"event_kind": "paid"' out.json && grep -q '"isp_loaded": false' out.json
+      - name: Tests from the unpacked sdist
+        working-directory: /tmp/sdist
+        run: uv run --with pytest --with pytest-asyncio pytest -q

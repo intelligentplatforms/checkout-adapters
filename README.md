@@ -1,5 +1,7 @@
 # checkout-adapters
 
+[![CI](https://github.com/intelligentplatforms/checkout-adapters/actions/workflows/ci.yml/badge.svg)](https://github.com/intelligentplatforms/checkout-adapters/actions/workflows/ci.yml)
+
 Provider-neutral hosted checkout for Python applications. Stripe is the first provider.
 
 The library does four things:
@@ -68,6 +70,10 @@ STRIPE_TEST_SECRET_KEY=sk_test_... uv run --with pytest --with pytest-asyncio py
 ```
 
 Live tests are excluded by default. They run only when you select them with `-m live` and set a Stripe test-mode key. Every page they open is expired before the test ends.
+
+## History
+
+This code started as the payment layer of the [Intelligent Search Platform](https://github.com/intelligentplatforms/intelligent-search-platform). Its earlier history is in that repository, under `backend/src/isp/services/infra/payments/`.
 
 ## Status
 

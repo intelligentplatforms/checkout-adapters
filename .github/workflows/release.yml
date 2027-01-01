@@ -1,0 +1,134 @@
+# Copyright 2026 Shekhar Maheshwari
+# SPDX-License-Identifier: Apache-2.0
+
+# Publishes checkout-adapters with PyPI trusted publishing (OIDC): no API tokens are stored.
+#
+# The trusted publishers on TestPyPI and PyPI must match these values exactly:
+#   owner: intelligentplatforms   repository: checkout-adapters   workflow: release.yml
+#   environment: testpypi (TestPyPI)  /  pypi (PyPI)
+#
+# Manual run (workflow_dispatch): build the chosen ref and publish to TestPyPI only (dry run).
+# Tag vX.Y.Z: build, publish to TestPyPI, install it from there, then publish to PyPI after
+# the "pypi" environment's required reviewer approves.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build distributions
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          python-version: "3.12"
+          enable-cache: false
+      - name: Read the version (and check it matches the tag)
+        id: version
+        run: |
+          version=$(uv run --no-project --python 3.12 python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          code=$(uv run --no-project --python 3.12 python -c "import re; print(re.search(r'__version__ = \"(.+?)\"', open('src/checkout_adapters/__init__.py').read()).group(1))")
+          [ "$version" = "$code" ] || { echo "::error::pyproject.toml ($version) and __version__ ($code) differ"; exit 1; }
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match pyproject.toml version $version"; exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Build sdist and wheel
+        run: uv build --out-dir dist
+      - name: Check distribution metadata
+        run: uvx twine check --strict dist/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  testpypi:
+    name: Publish to TestPyPI
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/p/checkout-adapters
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          skip-existing: true
+
+  verify-testpypi:
+    name: Install from TestPyPI
+    needs: [build, testpypi]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          python-version: "3.12"
+          enable-cache: false
+      # Only our package comes from TestPyPI; its dependencies come from PyPI.
+      - name: Download checkout-adapters from TestPyPI (no dependencies)
+        run: |
+          uv venv --python 3.12 /tmp/get && VIRTUAL_ENV=/tmp/get uv pip install pip
+          for i in $(seq 20); do
+            /tmp/get/bin/python -m pip download --no-deps --only-binary :all: --dest /tmp/from-testpypi \
+              --index-url https://test.pypi.org/simple/ "checkout-adapters==${VERSION}" && exit 0
+            sleep 15
+          done
+          echo "::error::checkout-adapters ${VERSION} did not appear on TestPyPI"; exit 1
+      - name: Install it with dependencies from PyPI and run the standalone app
+        run: |
+          uv venv --python 3.12 /tmp/clean
+          VIRTUAL_ENV=/tmp/clean uv pip install --index-url https://pypi.org/simple/ /tmp/from-testpypi/*.whl
+          cp examples/standalone_app/app.py /tmp/app.py
+          cd /tmp && /tmp/clean/bin/python -I app.py | tee out.json
+          grep -q '"event_kind": "paid"' out.json && grep -q '"isp_loaded": false' out.json
+
+  pypi:
+    name: Publish to PyPI
+    if: github.ref_type == 'tag'
+    needs: [build, verify-testpypi]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/p/checkout-adapters
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3

@@ -7,16 +7,28 @@ version = "0.1.0"
 description = "Provider-neutral hosted checkout adapters: create and close payment pages, verify webhooks, read common payment events. Stripe first."
 readme = "README.md"
 license = "Apache-2.0"
+authors = [{ name = "Shekhar Maheshwari" }]
 requires-python = ">=3.12"
 # Keep this list to httpx: the library must install without any application framework.
 dependencies = [
     "httpx>=0.27.0",
 ]
+keywords = ["payments", "checkout", "stripe", "webhooks"]
 classifiers = [
     "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Office/Business :: Financial :: Point-Of-Sale",
+    "Typing :: Typed",
 ]
+
+[project.urls]
+Homepage = "https://github.com/intelligentplatforms/checkout-adapters"
+Source = "https://github.com/intelligentplatforms/checkout-adapters"
+Issues = "https://github.com/intelligentplatforms/checkout-adapters/issues"
+Changelog = "https://github.com/intelligentplatforms/checkout-adapters/blob/main/CHANGELOG.md"
 
 [build-system]
 requires = ["hatchling"]
