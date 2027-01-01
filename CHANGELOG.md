@@ -2,7 +2,7 @@
 
 All notable changes are listed here. Before 1.0, a minor release (0.x) may change the public interface.
 
-## [0.1.0] - Unreleased
+## [0.1.0] - 2027-01-01
 
 First release, extracted from the [Intelligent Search Platform](https://github.com/intelligentplatforms/intelligent-search-platform), where this code ran as ISP's payment layer.
 
