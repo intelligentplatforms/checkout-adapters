@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Environments and local tooling
+.venv/
+venv/
+uv.lock
+.env
+.env.*
+
+# Build output
+dist/
+build/
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
