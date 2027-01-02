@@ -9,6 +9,7 @@ The library does four things:
 - **Opens a hosted payment page** from an order snapshot. The same snapshot and idempotency key always produce the same request, so retrying after a timeout never creates a second payable page.
 - **Closes a payment page** and reports how it ended (`expired` or `complete`).
 - **Verifies webhooks** on the raw body and checks that the event's test or live mode matches the connection.
+- **Checks settings and keys**: `check_keys` (format and mode) and `validate_config` (settings the provider can't honour) are local; `verify_keys` asks the provider whether it accepts the keys.
 - **Returns one common result**, `ProviderEvent`: `paid`, `authorized`, `failed`, `expired`, `refunded`, `partially_refunded` or `ignored`, with the charged totals where the provider reports them.
 
 Provider errors fall into two classes:
@@ -62,6 +63,23 @@ if event.kind == "paid":
 
 [`examples/standalone_app/app.py`](examples/standalone_app/app.py) is a complete offline run: it uses a mocked Stripe API and a locally signed webhook.
 
+## Writing an adapter
+
+An adapter is one module with a class that implements `PaymentAdapter` (see `base.py`); register an instance with `register()`. What each method must guarantee:
+
+| Method | Calls the provider | Must guarantee |
+|---|---|---|
+| `create_checkout(snapshot, conn, key)` | yes | The same snapshot and key never make a second payable page: a retry returns the first page, or raises `OutcomeUnknown` if it can't be found and confirmed as that snapshot's page. `DefiniteFailure` only when the provider refused and no page exists. |
+| `close_checkout(session_id, conn)` | yes | Returns `expired` only when the page can't be paid any more, `complete` when it was paid. Anything else (still open, payment in progress, no answer) raises `OutcomeUnknown`, so the application doesn't open a replacement. |
+| `parse_webhook(raw_body, headers, conn)` | no | Verifies the signature on the raw body and the event's test or live mode, or raises `InvalidEvent`. Maps the event to one `EventKind`. A failed payment attempt on a page that can still be paid is `ignored`, not `failed`. Refunds are `refunded` only when the total refunded so far equals the amount paid. |
+| `check_keys(conn)` | no | Format and mode problems with the saved keys. |
+| `validate_config(config, currency)` | no | Every setting or currency the provider can't honour, so the application can hide checkout instead of failing at payment time. |
+| `verify_keys(conn)` | yes | `[]` when the provider accepts the keys; `OutcomeUnknown` when there is no clear answer. Creates nothing. |
+
+Reported totals go in `ProviderTotals`. If the provider reports only the charged amount, fill the breakdown from the amounts the adapter sent when it made the page, and only when they add up to the charged amount.
+
+Each adapter needs offline tests with mocked HTTP and signed webhook samples; live tests are marked `live` and read test keys from the environment.
+
 ## Tests
 
 ```bash
@@ -77,6 +95,6 @@ This code started as the payment layer of the [Intelligent Search Platform](http
 
 ## Status
 
-Pre-1.0. The adapter interface may change in minor releases until it has been tried with more than one provider. 1.0 will follow once the public API and its behaviour are stable and documented.
+Pre-1.0. The adapter interface may change in minor releases until it has been tried with more than one provider; the next minor release adds one. 1.0 will follow once the public API and its behaviour are stable and documented.
 
 Apache-2.0.

@@ -2,6 +2,16 @@
 
 All notable changes are listed here. Before 1.0, a minor release (0.x) may change the public interface.
 
+## [Unreleased]
+
+Contract changes for a second provider. Not released until that provider's adapter uses them.
+
+- `PaymentAdapter.validate_config(config, currency)`: settings a provider can't honour, checked locally. Stripe supports them all.
+- `PaymentAdapter.verify_keys(conn)`: the only network key check (async). `check_keys` stays local (format and mode). Stripe lists one Checkout Session and creates nothing.
+- `Connection.key_id`: optional public key or account id, for providers that pair it with the secret key. Defaults to empty.
+- `ProviderTotals` documents how adapters fill the breakdown when a provider reports only the charged amount.
+- README: "Writing an adapter".
+
 ## [0.1.0] - 2027-01-01
 
 First release, extracted from the [Intelligent Search Platform](https://github.com/intelligentplatforms/intelligent-search-platform), where this code ran as ISP's payment layer.
