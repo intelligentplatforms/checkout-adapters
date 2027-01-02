@@ -2,7 +2,7 @@
 
 All notable changes are listed here. Before 1.0, a minor release (0.x) may change the public interface.
 
-## [Unreleased]
+## [0.2.0] - 2027-01-01
 
 Contract changes and the second provider that uses them.
 
