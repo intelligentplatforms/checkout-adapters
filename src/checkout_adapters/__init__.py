@@ -23,7 +23,7 @@ from checkout_adapters.razorpay import RazorpayAdapter
 from checkout_adapters.stripe import StripeAdapter
 from checkout_adapters.totals import ProviderTotals
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "Closed", "Connection", "DefiniteFailure", "EventKind", "InvalidEvent", "OutcomeUnknown", "PaymentAdapter",

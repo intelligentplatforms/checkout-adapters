@@ -3,7 +3,7 @@
 
 [project]
 name = "checkout-adapters"
-version = "0.1.0"
+version = "0.2.0"
 description = "Provider-neutral hosted checkout adapters: create and close payment pages, verify webhooks, read common payment events. Stripe and Razorpay."
 readme = "README.md"
 license = "Apache-2.0"
