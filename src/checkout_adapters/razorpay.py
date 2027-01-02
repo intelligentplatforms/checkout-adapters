@@ -5,14 +5,16 @@ Razorpay standard Payment Links (one hosted page: UPI, cards, netbanking, wallet
 
 * The link's ``reference_id`` is the idempotency key (up to 40 characters; longer keys are hashed
   to 40). Razorpay refuses a reference it has seen before, so after a lost answer the retry gets
-  that refusal: the adapter then fetches the link by reference and returns it only when its amount,
-  currency and order/attempt notes match the snapshot. Anything else is ``OutcomeUnknown``.
+  that refusal: the adapter then fetches the link by reference and returns it only when it was made
+  from the same request (a fingerprint kept in its notes, plus amount, currency, ids and callback).
+  Anything else is ``OutcomeUnknown``.
 * Partial payments are off. The charged amount is the line items plus fixed shipping, in paise;
   the breakdown is kept in the link's notes and reported as totals only when it adds up.
 * Webhooks are verified on the raw body (``X-Razorpay-Signature``: hex HMAC-SHA256 with the webhook
   secret); the event id comes from ``X-Razorpay-Event-Id``. Payloads have no test/live flag: test and
   live webhooks are signed with different secrets, and when a payload names the key (the order's
-  ``public_key``) it must be a key for the connection's mode, and the connection's own key when set.
+  ``public_key``) it must be a key for the connection's mode. It isn't compared with the current key,
+  which may have been rotated since. The event's ``account_id`` is in ``extra`` for applications that pin it.
 * A failed payment attempt leaves the link payable, so it is ``ignored``; the link's own end arrives
   as ``payment_link.expired`` or ``payment_link.cancelled``.
 * Refunds are read from ``refund.processed``: full when the payment's cumulative ``amount_refunded``
@@ -60,14 +62,27 @@ def link_request(s: Snapshot, conn: Connection, key: str, now: int | None = None
     notes = {"order_id": s.order_id, "attempt_id": s.attempt_id, "items_amount": str(items), "shipping": str(shipping)}
     if s.cart_id:
         notes["cart_id"] = s.cart_id
-    expire_by = s.expires_at or int(now if now is not None else time.time()) + LINK_MINUTES * 60
-    return {
+    body = {
         "amount": items + shipping, "currency": s.currency.upper(), "accept_partial": False,
         "reference_id": reference_for(key), "description": f"Order {s.order_id}",
-        "expire_by": expire_by, "notes": notes,
+        "expire_by": s.expires_at, "notes": notes,
         "notify": {"sms": False, "email": False}, "reminder_enable": False,
         "callback_url": s.success_url, "callback_method": "get",
     }
+    # Fingerprint of everything the snapshot fixes, kept with the link, so a retry recovers a link only
+    # when it was made from the same request. A default expiry (no snapshot expiry) isn't part of it.
+    notes["request_hash"] = request_hash(body, s)
+    if not s.expires_at:
+        body["expire_by"] = int(now if now is not None else time.time()) + LINK_MINUTES * 60
+    return body
+
+
+def request_hash(body: dict, s: Snapshot) -> str:
+    """Hash of the request and the snapshot's lines (which Razorpay isn't sent, but the order is made of)."""
+    fixed = {k: v for k, v in body.items() if k != "notes"}
+    fixed["notes"] = {k: v for k, v in body["notes"].items() if k != "request_hash"}
+    fixed["lines"] = [[line.title, line.quantity, line.unit_price, line.tax_code] for line in s.lines]
+    return hashlib.sha256(json.dumps(fixed, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 def verify_signature(raw: bytes, header: str, secret: str) -> None:
@@ -185,10 +200,16 @@ class RazorpayAdapter:
         if len(found) != 1:
             raise OutcomeUnknown(f"Expected one link for this reference, found {len(found)}")
         link = found[0]
-        ids, want = _ids(link), body["notes"]
-        if (_int(link.get("amount")) != body["amount"] or str(link.get("currency", "")).upper() != body["currency"]
-                or ids["order_id"] != want["order_id"] or ids["attempt_id"] != want["attempt_id"]):
-            raise OutcomeUnknown("A link with this reference exists but isn't this snapshot's link")
+        notes = link.get("notes") if isinstance(link.get("notes"), dict) else {}
+        want = body["notes"]
+        same = (_int(link.get("amount")) == body["amount"]
+                and str(link.get("currency", "")).upper() == body["currency"]
+                and notes.get("request_hash") == want["request_hash"]
+                and all(str(notes.get(k) or "") == str(want.get(k) or "")
+                        for k in ("order_id", "attempt_id", "cart_id", "items_amount", "shipping"))
+                and link.get("callback_url") in (None, body["callback_url"]))
+        if not same:
+            raise OutcomeUnknown("A link with this reference exists but wasn't made from this request")
         state = link.get("status")
         if state in ("cancelled", "expired"):
             raise DefiniteFailure(f"This attempt's payment link is {state}; start a new attempt")
@@ -249,20 +270,21 @@ class RazorpayAdapter:
         if not isinstance(event, dict) or not isinstance(event.get("payload"), dict):
             raise InvalidEvent("Not a Razorpay event")
         payload, etype = event["payload"], str(event.get("event", ""))
+        # The signature ties the event to this account's webhook. The key the order was made with shows
+        # its mode; it may be an older key of the same account (keys rotate), so only its mode is checked.
         key = str(_entity(payload, "order").get("public_key") or "")
-        if key:
-            want = "rzp_live_" if conn.mode == "live" else "rzp_test_"
-            if not key.startswith(want) or (conn.key_id and key != conn.key_id):
-                raise InvalidEvent("The event's key doesn't match this connection")
+        if key and not key.startswith("rzp_live_" if conn.mode == "live" else "rzp_test_"):
+            raise InvalidEvent("The event is for the other mode (test or live) than this connection")
+        account = str(event.get("account_id") or "")
         eid = headers.get("x-razorpay-event-id") or "rzp-" + hashlib.sha256(raw_body).hexdigest()[:32]
         link, payment = _entity(payload, "payment_link"), _entity(payload, "payment")
         if etype == "payment_link.paid":
             return ProviderEvent(event_id=eid, kind="paid", session_id=str(link.get("id", "")),
                                  payment_ref=str(payment.get("id", "")), totals=_totals(link, payment),
-                                 raw_type=etype, extra=_ids(link))
+                                 raw_type=etype, extra={**_ids(link), "account_id": account})
         if etype in ("payment_link.expired", "payment_link.cancelled"):
             return ProviderEvent(event_id=eid, kind="expired", session_id=str(link.get("id", "")),
-                                 raw_type=etype, extra=_ids(link))
+                                 raw_type=etype, extra={**_ids(link), "account_id": account})
         if etype == "refund.processed":
             refund = _entity(payload, "refund")
             paid, refunded = _int(payment.get("amount")) or 0, _int(payment.get("amount_refunded")) or 0
@@ -271,7 +293,7 @@ class RazorpayAdapter:
                                      extra={"reason": "refund event without the payment's amounts"})
             return ProviderEvent(event_id=eid, kind="refunded" if refunded >= paid else "partially_refunded",
                                  payment_ref=str(payment.get("id") or refund.get("payment_id") or ""), raw_type=etype,
-                                 extra={"amount_refunded": refunded, "payment_amount": paid,
+                                 extra={"account_id": account, "amount_refunded": refunded, "payment_amount": paid,
                                         "refund_id": str(refund.get("id", "")),
                                         "refund_amount": _int(refund.get("amount")) or 0})
         # payment.failed (the link stays payable), payment_link.partially_paid (partial payments are off),

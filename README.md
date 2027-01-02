@@ -101,8 +101,8 @@ Every page they open is closed before the test ends.
 
 ### Razorpay specifics
 
-- The idempotency key is the link's `reference_id` (40 characters at most; longer keys are hashed). Razorpay refuses a reused reference, so a retry after a lost answer looks the link up by reference and returns it only if its amount, currency and order/attempt notes match the snapshot.
-- Webhooks carry no test/live flag. Use separate webhook secrets for test and live; when a payload names the key, its mode (and the connection's `key_id`, when set) must match.
+- The idempotency key is the link's `reference_id` (40 characters at most; longer keys are hashed). Razorpay refuses a reused reference, so a retry after a lost answer looks the link up by reference and returns it only if it was made from the same request: a fingerprint of the request and the snapshot's lines is kept in the link's notes, and amount, currency, ids and callback URL must match too.
+- Webhooks carry no test/live flag. Use separate webhook secrets for test and live; when a payload names the key, its mode must match. The key itself isn't compared with the connection's, so links made before a key rotation still confirm. The event's `account_id` is in `extra` if you want to pin the account.
 - A failed payment attempt leaves the link payable, so it is `ignored`; the link ends with `payment_link.expired` or `payment_link.cancelled`.
 - Refunds come from `refund.processed` and are `refunded` once the payment's cumulative `amount_refunded` reaches its amount. `extra["amount_refunded"]` carries that figure, so keep the highest you have seen.
 - Subscribe the webhook to `payment_link.paid`, `payment_link.expired`, `payment_link.cancelled` and `refund.processed`.

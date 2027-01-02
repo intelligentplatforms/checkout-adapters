@@ -13,6 +13,8 @@ import pytest
 from checkout_adapters import (
     Connection, DefiniteFailure, InvalidEvent, OutcomeUnknown, ProviderConfig, RazorpayAdapter, Snapshot, SnapshotLine,
 )
+from dataclasses import replace
+
 from checkout_adapters.razorpay import link_request, reference_for
 
 CFG = ProviderConfig(tax_mode="included", shipping_mode="fixed", fixed_shipping=4000)
@@ -43,8 +45,9 @@ def test_link_request_is_deterministic_and_charges_items_plus_fixed_shipping():
     assert body == link_request(SNAP, CONN, KEY)
     assert body["amount"] == 2 * 25000 + 4000 and body["currency"] == "INR" and body["accept_partial"] is False
     assert body["reference_id"] == KEY and body["expire_by"] == 2_000_000_000
-    assert body["notes"] == {"order_id": "ORD-1", "attempt_id": "a1", "items_amount": "50000", "shipping": "4000",
-                             "cart_id": "cart-9"}
+    notes = dict(body["notes"])
+    assert len(notes.pop("request_hash")) == 64
+    assert notes == {"order_id": "ORD-1", "attempt_id": "a1", "items_amount": "50000", "shipping": "4000", "cart_id": "cart-9"}
     assert (body["callback_url"], body["callback_method"]) == ("https://s/ok?a=a1", "get")
     assert body["notify"] == {"sms": False, "email": False} and body["reminder_enable"] is False
 
@@ -144,6 +147,44 @@ async def test_recovery_lookup_without_a_clear_answer_is_unknown():
             await _adapter(handler).create_checkout(SNAP, CONN, KEY)
 
 
+def _link_from(snap: Snapshot, **over) -> dict:
+    """A link as Razorpay would hold it for another request made with the same key."""
+    body = link_request(snap, CONN, KEY, now=1_000)
+    link = _link(notes=dict(body["notes"]), callback_url=body["callback_url"], amount=body["amount"])
+    link.update(over)
+    return link
+
+
+@pytest.mark.parametrize("other", [
+    replace(SNAP, cart_id="cart-OTHER"),
+    replace(SNAP, success_url="https://elsewhere/ok"),
+    replace(SNAP, cart_id="cart-OTHER", success_url="https://elsewhere/ok"),
+    replace(SNAP, expires_at=2_000_000_600),
+    replace(SNAP, lines=[SnapshotLine("Coffee", 2, 25000)]),                 # same amount, other item
+])
+async def test_recovery_rejects_a_link_made_from_another_request(other):
+    handler, _ = _replay([_link_from(other)])
+    with pytest.raises(OutcomeUnknown):
+        await _adapter(handler).create_checkout(SNAP, CONN, KEY)
+
+
+async def test_recovery_rejects_a_link_without_the_fingerprint_or_with_another_callback():
+    notes = {k: v for k, v in _link()["notes"].items() if k != "request_hash"}
+    for link in (_link(notes=notes), _link(callback_url="https://elsewhere/ok")):
+        handler, _ = _replay([link])
+        with pytest.raises(OutcomeUnknown):
+            await _adapter(handler).create_checkout(SNAP, CONN, KEY)
+
+
+async def test_recovery_works_for_a_snapshot_without_expiry():
+    """The default expiry differs on every retry, so it isn't part of the fingerprint."""
+    snap = replace(SNAP, expires_at=0)
+    first = link_request(snap, CONN, KEY, now=1_000)
+    handler, _ = _replay([_link(notes=dict(first["notes"]), expire_by=first["expire_by"])])
+    assert link_request(snap, CONN, KEY, now=9_999)["notes"]["request_hash"] == first["notes"]["request_hash"]
+    assert (await _adapter(handler).create_checkout(snap, CONN, KEY)).session_id == "plink_1"
+
+
 @pytest.mark.parametrize("state", ["cancelled", "expired"])
 async def test_a_closed_first_link_means_start_a_new_attempt(state):
     handler, _ = _replay([_link(status=state)])
@@ -221,7 +262,7 @@ def _parse(event: dict, **signed):
 def test_paid_webhook_is_read_with_totals_and_ids():
     e = _parse(_paid_event())
     assert (e.kind, e.event_id, e.session_id, e.payment_ref) == ("paid", "evt_1", "plink_1", "pay_1")
-    assert e.extra == {"order_id": "ORD-1", "attempt_id": "a1", "cart_id": "cart-9"}
+    assert e.extra == {"order_id": "ORD-1", "attempt_id": "a1", "cart_id": "cart-9", "account_id": "acc_1"}
     t = e.totals
     assert (t.session_id, t.currency, t.items_amount, t.discount, t.tax, t.shipping, t.total) == \
            ("plink_1", "INR", 50000, 0, 0, 4000, 54000)
@@ -260,13 +301,25 @@ def test_event_id_comes_from_the_header_or_a_stable_body_hash():
     lambda: (_signed(_paid_event())[0], {}),                                               # no signature
     lambda: (b"not json", {"x-razorpay-signature": hmac.new(b"whs", b"not json", hashlib.sha256).hexdigest()}),
     lambda: _signed(_paid_event(public_key="rzp_live_abc")),                               # live event, test connection
-    lambda: _signed(_paid_event(public_key="rzp_test_someone_else")),                      # another account's key
     lambda: _signed(["not", "an", "event"]),
 ])
 def test_bad_webhooks_are_rejected(make):
     raw, headers = make()
     with pytest.raises(InvalidEvent):
         RazorpayAdapter().parse_webhook(raw, headers, CONN)
+
+
+def test_an_event_for_a_link_made_before_the_keys_were_rotated_is_accepted():
+    """The order names the key it was made with; after rotation that differs from the connection's key."""
+    e = _parse(_paid_event(public_key="rzp_test_old_rotated_key"))
+    assert (e.kind, e.extra["account_id"]) == ("paid", "acc_1")
+
+
+def test_a_live_connection_rejects_test_events_even_with_its_secret():
+    live = Connection(id="c1", mode="live", config=CFG, key_id="rzp_live_abc", secret_key="s", webhook_secret="whs")
+    raw, headers = _signed(_paid_event(public_key="rzp_test_abc"))
+    with pytest.raises(InvalidEvent):
+        RazorpayAdapter().parse_webhook(raw, headers, live)
 
 
 def test_no_webhook_secret_rejects_everything():
