@@ -4,13 +4,15 @@ All notable changes are listed here. Before 1.0, a minor release (0.x) may chang
 
 ## [Unreleased]
 
-Contract changes for a second provider. Not released until that provider's adapter uses them.
+Contract changes and the second provider that uses them.
 
 - `PaymentAdapter.validate_config(config, currency)`: settings a provider can't honour, checked locally. Stripe supports them all.
 - `PaymentAdapter.verify_keys(conn)`: the only network key check (async). `check_keys` stays local (format and mode). Stripe lists one Checkout Session and creates nothing.
 - `Connection.key_id`: optional public key or account id, for providers that pair it with the secret key. Defaults to empty.
 - `ProviderTotals` documents how adapters fill the breakdown when a provider reports only the charged amount.
 - README: "Writing an adapter".
+- **Razorpay adapter** (`adapter("razorpay")`, `RazorpayAdapter`): standard Payment Links (UPI, cards, netbanking, wallets), INR, no shipping (Payment Links collect no address). Retry recovery by `reference_id` with a snapshot match; cancel-then-read-back close; `X-Razorpay-Signature` webhook checks with a key-mode check; failed payment attempts `ignored`; refunds from the cumulative refunded amount; totals from the amounts sent, only when they add up.
+- Live tests are gated per provider (`RAZORPAY_TEST_KEY_ID` / `RAZORPAY_TEST_KEY_SECRET` for Razorpay).
 
 ## [0.1.0] - 2027-01-01
 
