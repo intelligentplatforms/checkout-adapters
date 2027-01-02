@@ -19,6 +19,7 @@ from checkout_adapters.base import (
     SessionOpen, Snapshot, SnapshotLine,
 )
 from checkout_adapters.config import ProviderConfig, ShippingMode, TaxMode
+from checkout_adapters.razorpay import RazorpayAdapter
 from checkout_adapters.stripe import StripeAdapter
 from checkout_adapters.totals import ProviderTotals
 
@@ -26,11 +27,11 @@ __version__ = "0.1.0"
 
 __all__ = [
     "Closed", "Connection", "DefiniteFailure", "EventKind", "InvalidEvent", "OutcomeUnknown", "PaymentAdapter",
-    "ProviderConfig", "ProviderEvent", "ProviderTotals", "SessionOpen", "ShippingMode", "Snapshot", "SnapshotLine",
-    "StripeAdapter", "TaxMode", "adapter", "register", "__version__",
+    "ProviderConfig", "ProviderEvent", "ProviderTotals", "RazorpayAdapter", "SessionOpen", "ShippingMode", "Snapshot",
+    "SnapshotLine", "StripeAdapter", "TaxMode", "adapter", "register", "__version__",
 ]
 
-_ADAPTERS: dict[str, PaymentAdapter] = {"stripe": StripeAdapter()}
+_ADAPTERS: dict[str, PaymentAdapter] = {"stripe": StripeAdapter(), "razorpay": RazorpayAdapter()}
 
 
 def adapter(provider: str) -> PaymentAdapter:

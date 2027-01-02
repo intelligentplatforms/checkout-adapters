@@ -2,7 +2,12 @@
 
 [![CI](https://github.com/intelligentplatforms/checkout-adapters/actions/workflows/ci.yml/badge.svg)](https://github.com/intelligentplatforms/checkout-adapters/actions/workflows/ci.yml)
 
-Provider-neutral hosted checkout for Python applications. Stripe is the first provider.
+Provider-neutral hosted checkout for Python applications.
+
+| Provider | `adapter(...)` | Hosted page | Notes |
+|---|---|---|---|
+| Stripe | `"stripe"` | Stripe Checkout | Tax and shipping by Stripe, or fixed shipping |
+| Razorpay | `"razorpay"` | Standard Payment Link: UPI, cards, netbanking, wallets | INR only; tax included in prices or none; no shipping (no address is collected) |
 
 The library does four things:
 
@@ -87,7 +92,21 @@ uv run --with pytest --with pytest-asyncio pytest -q          # offline: mocked 
 STRIPE_TEST_SECRET_KEY=sk_test_... uv run --with pytest --with pytest-asyncio pytest -q -m live
 ```
 
-Live tests are excluded by default. They run only when you select them with `-m live` and set a Stripe test-mode key. Every page they open is expired before the test ends.
+Live tests are excluded by default. They run only when you select them with `-m live` and set that provider's test-mode keys; without them they are skipped:
+
+- Stripe: `STRIPE_TEST_SECRET_KEY` (`sk_test_…` or `rk_test_…`)
+- Razorpay: `RAZORPAY_TEST_KEY_ID` (`rzp_test_…`) and `RAZORPAY_TEST_KEY_SECRET`. Test mode allows about 30 Payment Links per business; each run makes one.
+
+Every page they open is closed before the test ends.
+
+### Razorpay specifics
+
+- The idempotency key is the link's `reference_id` (40 characters at most; longer keys are hashed). Razorpay refuses a reused reference, so a retry after a lost answer looks the link up by reference and returns it only if its amount, currency and order/attempt notes match the snapshot.
+- Webhooks carry no test/live flag. Use separate webhook secrets for test and live; when a payload names the key, its mode (and the connection's `key_id`, when set) must match.
+- A failed payment attempt leaves the link payable, so it is `ignored`; the link ends with `payment_link.expired` or `payment_link.cancelled`.
+- Refunds come from `refund.processed` and are `refunded` once the payment's cumulative `amount_refunded` reaches its amount. `extra["amount_refunded"]` carries that figure, so keep the highest you have seen.
+- Subscribe the webhook to `payment_link.paid`, `payment_link.expired`, `payment_link.cancelled` and `refund.processed`.
+- UPI-only Payment Links (`upi_link`) need live keys and are not used; the standard link offers UPI alongside other methods.
 
 ## History
 

@@ -4,7 +4,7 @@
 [project]
 name = "checkout-adapters"
 version = "0.1.0"
-description = "Provider-neutral hosted checkout adapters: create and close payment pages, verify webhooks, read common payment events. Stripe first."
+description = "Provider-neutral hosted checkout adapters: create and close payment pages, verify webhooks, read common payment events. Stripe and Razorpay."
 readme = "README.md"
 license = "Apache-2.0"
 authors = [{ name = "Shekhar Maheshwari" }]
@@ -13,7 +13,7 @@ requires-python = ">=3.12"
 dependencies = [
     "httpx>=0.27.0",
 ]
-keywords = ["payments", "checkout", "stripe", "webhooks"]
+keywords = ["payments", "checkout", "stripe", "razorpay", "upi", "webhooks"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
