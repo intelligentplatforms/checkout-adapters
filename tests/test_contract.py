@@ -71,6 +71,8 @@ async def test_verify_keys_reads_without_creating_anything():
     (401, {"error": {"message": "Invalid API Key provided"}}, "didn't accept the secret key"),
     (403, {"error": {"message": "This key lacks the checkout_session_read permission"}}, "checkout_session_read"),
     (400, {"error": {"message": "Something else"}}, "Something else"),
+    (400, [], "refused the key check (400)"),
+    (400, {"error": "not an object"}, "refused the key check (400)"),
 ])
 async def test_verify_keys_reports_refusals(status, body, says):
     problems = await _stripe(lambda r: httpx.Response(status, json=body)).verify_keys(CONN)
@@ -78,6 +80,13 @@ async def test_verify_keys_reports_refusals(status, body, says):
 
 
 @pytest.mark.parametrize("handler", [
+    lambda r: httpx.Response(200, json={}),
+    lambda r: httpx.Response(200, json=[]),
+    lambda r: httpx.Response(200, json={"error": {"message": "Invalid API Key provided"}}),
+    lambda r: httpx.Response(200, json={"object": "list"}),
+    lambda r: httpx.Response(200, json={"object": "list", "data": {}}),
+    lambda r: httpx.Response(200, json={"object": "checkout.session", "data": []}),
+    lambda r: httpx.Response(302, headers={"Location": "https://example.com"}, json={}),
     lambda r: httpx.Response(500, json={}),
     lambda r: httpx.Response(429, json={}),
     lambda r: httpx.Response(200, content=b"<html>"),

@@ -122,8 +122,12 @@ class StripeAdapter:
         """List one Checkout Session: the read that checkout itself relies on. Nothing is created."""
         status, body = await self._call("GET", "/checkout/sessions?limit=1", conn)
         if status < 400:
-            return []
-        message = ((body.get("error") or {}).get("message") or "").strip()
+            # Accepted only when Stripe answered with a list of sessions; anything else isn't a clear answer.
+            if isinstance(body, dict) and body.get("object") == "list" and isinstance(body.get("data"), list):
+                return []
+            raise OutcomeUnknown(f"Stripe's answer to the key check wasn't a session list ({status})")
+        err = body.get("error") if isinstance(body, dict) else None
+        message = str((err or {}).get("message") or "").strip() if isinstance(err, dict) else ""
         if status == 401:
             return ["Stripe didn't accept the secret key"]
         if status == 403:
