@@ -36,3 +36,7 @@ async def test_same_key_returns_the_same_session_and_it_can_be_closed():
         assert again.session_id == first.session_id and first.url.startswith("https://checkout.stripe.com/")
     finally:
         assert await stripe.close_checkout(first.session_id, conn) == "expired"
+
+
+async def test_stripe_accepts_the_test_key():
+    assert await StripeAdapter().verify_keys(_conn()) == []

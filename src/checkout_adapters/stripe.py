@@ -26,6 +26,7 @@ import httpx
 from checkout_adapters.base import (
     Closed, Connection, DefiniteFailure, InvalidEvent, OutcomeUnknown, ProviderEvent, SessionOpen, Snapshot,
 )
+from checkout_adapters.config import ProviderConfig
 from checkout_adapters.totals import ProviderTotals
 
 API = "https://api.stripe.com/v1"
@@ -112,6 +113,22 @@ class StripeAdapter:
         elif not conn.webhook_secret.startswith("whsec_"):
             problems.append("The webhook signing secret starts with whsec_")
         return problems
+
+    def validate_config(self, config: ProviderConfig, currency: str) -> list[str]:
+        """Stripe Checkout supports every tax and shipping mode; currency support is Stripe's to decide."""
+        return []
+
+    async def verify_keys(self, conn: Connection) -> list[str]:
+        """List one Checkout Session: the read that checkout itself relies on. Nothing is created."""
+        status, body = await self._call("GET", "/checkout/sessions?limit=1", conn)
+        if status < 400:
+            return []
+        message = ((body.get("error") or {}).get("message") or "").strip()
+        if status == 401:
+            return ["Stripe didn't accept the secret key"]
+        if status == 403:
+            return ["The key isn't allowed to use Checkout Sessions" + (f": {message}" if message else "")]
+        return [message or f"Stripe refused the key check ({status})"]
 
     async def create_checkout(self, snapshot: Snapshot, conn: Connection, idempotency_key: str) -> SessionOpen:
         form = session_form(snapshot, conn)

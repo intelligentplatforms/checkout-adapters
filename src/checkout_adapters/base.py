@@ -45,6 +45,7 @@ class Connection:
     config: ProviderConfig
     secret_key: str
     webhook_secret: str
+    key_id: str = ""           # public key or account id, for providers that pair it with the secret key
 
 
 @dataclass(frozen=True)
@@ -87,6 +88,8 @@ class ProviderEvent:
 
 
 class PaymentAdapter(Protocol):
+    """One provider. ``check_keys`` and ``validate_config`` are local and never call the provider;
+    ``verify_keys`` is the only method that checks keys over the network."""
     name: str
 
     async def create_checkout(self, snapshot: Snapshot, conn: Connection, idempotency_key: str) -> SessionOpen:
@@ -103,5 +106,15 @@ class PaymentAdapter(Protocol):
         ...
 
     def check_keys(self, conn: Connection, *, for_checkout: bool = True) -> list[str]:
-        """Problems with the saved keys for this mode ('' list = fine)."""
+        """Problems with the saved keys' format and mode, checked locally ([] = fine)."""
+        ...
+
+    def validate_config(self, config: ProviderConfig, currency: str) -> list[str]:
+        """Settings this provider can't honour for a page in ``currency``, checked locally ([] = supported).
+        An application should not offer checkout through this provider while the list isn't empty."""
+        ...
+
+    async def verify_keys(self, conn: Connection) -> list[str]:
+        """Ask the provider whether it accepts the keys ([] = accepted; only the secret key is used).
+        Raises OutcomeUnknown when there is no clear answer."""
         ...
